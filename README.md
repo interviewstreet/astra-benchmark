@@ -8,12 +8,13 @@ This project is designed to benchmark various project questions using different 
 
 - Python 3.8+
 - Docker
+- OpenAI API key 
 
 ## Installation
 
 1. Clone the repository:
     ```sh
-    git clone <git-repo-url>
+    git clone https://github.com/interviewstreet/llm-benchmark.git
     cd llm-benchmark
     ```
 
@@ -22,7 +23,9 @@ This project is designed to benchmark various project questions using different 
     pip install -r requirements.txt
     ```
 
-3. Ensure Docker is installed and running on your system.
+3. Set the OpenAI API key as an environment variable in .env file:
+
+4. Ensure Docker is installed and running on your system.
 
 ## Usage
 
@@ -39,9 +42,9 @@ This project is designed to benchmark various project questions using different 
 ## File Structure
 
 - `project_questions_harness.py`: Main script to run the benchmarking process.
-- `passK.py`: Contains additional functions and logic for handling pass@k.
 - `requirements.txt`: Lists the required Python packages.
 - `README.md`: This file.
+- `project_questions.csv`: Contains the project questions.
 
 ## Functions
 

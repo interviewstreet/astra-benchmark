@@ -289,10 +289,12 @@ def main():
     # get model name from the user
     model = input("Enter the model name: ")
     pass_k = input("Enter the pass@k: ")
+    num_of_questions = input("Enter the number of questions to benchmark: ")
 
     print("Fetching all the project questions")
     df = pd.read_csv("project_questions.csv")
-    df = df.head(1)
+    if num_of_questions:
+        df = df.head(int(num_of_questions))
 
     for i in range(1, int(pass_k) + 1):
         print(f"Starting the project questions benchmarking for pass@{i}")
