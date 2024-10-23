@@ -5,19 +5,22 @@ import zipfile
 import pandas as pd
 import os
 import docker
+import docker.errors
 import shutil
+import xml.etree.ElementTree as ET
 from dotenv import load_dotenv
+
 
 load_dotenv()
 
 api_key = os.getenv("OPENAI_API_KEY")
 
 docker_images = {
-    "angularjs": "node:14",
-    "angularjs_vm": "node:14",
-    "dotnet6_0": "mcr.microsoft.com/dotnet/aspnet:6.0",
+    "angularjs": "cypress/browsers:node12.19.0-chrome86-ff82",
+    "angularjs_vm": "cypress/browsers:node12.19.0-chrome86-ff82",
+    "dotnet6_0": "mcr.microsoft.com/dotnet/sdk:6.0",
     "java17_0__maven": "maven:3.8.7-openjdk-18",
-    "java_spring_boot": "openjdk:17-jdk-slim",
+    "java_spring_boot": "maven:3.8.7-openjdk-18",
     "jupyter": "jupyter/base-notebook",
     "nodejs18_15": "node:18.15",
     "nodejs18_15__reactjs": "node:18.15",
@@ -25,7 +28,7 @@ docker_images = {
     "reactjs": "node:16",
     "reactjs14_vm": "node:14",
     "reactjs_vm": "node:16",
-    "ruby3_2__rails": "ruby:3.2",
+    "ruby3_2__rails": "ruby:3.2.2",
 }
 
 allowed_file_extensions = [
@@ -99,6 +102,7 @@ def run_docker_container(image_name, project_path, container_name):
             working_dir="/app",
             tty=True,
             name=container_name,
+            user=1000 if "cypress" in image_name else "root",
         )
         print(f"Container: {container.id} started successfully")
         return container
@@ -144,19 +148,102 @@ def run_project_tests(container, test_command):
         str: The output of the test command.
     """
     try:
-        # Run the project tests in the docker container
-        print(f"Running project tests: {test_command}")
-        exit_code, output = container.exec_run(test_command)
-        print(f"Project tests output: {output.decode()}")
-        if exit_code == 0:
-            print("Project tests ran successfully")
-            return output.decode()
-        else:
-            print("Failure while running project tests")
-            return output.decode()
+        test_commands = [cmd.strip() for cmd in test_command.split("&&")]
+        test_outputs = []
+        for cmd in test_commands:
+            print(f"Running project tests: {cmd}")
+            exit_code, output = container.exec_run(f"/bin/bash -c '{cmd}'")
+            print(f"Project tests output: {output.decode()}")
+            test_outputs.append(output.decode())
+            if exit_code != 0:
+                print("Failure while running project tests")
+                return output.decode()
+
+        print("Project tests ran successfully")
+        return "\n\n".join(test_outputs)
     except docker.errors.APIError as e:
         print(f"Error running project tests: {e}")
         return ""
+
+
+# def find_test_case_files(question_id, file_names):
+#     source_folder = f"solutions/{question_id}"
+#     target_folder = f"testcases/{question_id}"
+#
+#     # Traverse the directory tree
+#     for root, dirs, files in os.walk(source_folder):
+#         for file_name in file_names:
+#             if file_name in files:
+#                 # Construct the full path of the found file
+#                 source_file_path = os.path.join(root, file_name)
+#                 target_file_path = os.path.join(target_folder, file_name)
+#
+#                 # Create target folder if it doesn't exist
+#                 if not os.path.exists(target_folder):
+#                     os.makedirs(target_folder)
+#
+#                 # Move the file
+#                 shutil.move(source_file_path, target_file_path)
+#                 print(f"File '{file_name}' has been moved to '{target_folder}'.")
+
+
+def parse_test_result(file_path):
+    passed_testcases = 0
+    # Check if the file exists
+    if not os.path.exists(file_path):
+        return 0
+
+    # Check if the file is empty
+    if os.path.getsize(file_path) == 0:
+        print(f"File {file_path} is empty.")
+        return 0
+
+    try:
+        tree = ET.parse(file_path)
+        root = tree.getroot()
+    except ET.ParseError as e:
+        print(f"Error parsing XML file {file_path}: {e}")
+        return 0
+
+    for testcase in root.iter("testcase"):
+        failure = testcase.find("failure")
+        error = testcase.find("error")
+
+        if failure is None and error is None:
+            passed_testcases += 1
+
+    return passed_testcases
+
+
+def analyze_test_case_files(question_id, testcases, file_names):
+    source_folder = f"solutions/{question_id}"
+    total_testcases_passed = 0
+    testcases = eval(testcases)
+    total_testcases = len(testcases)
+    file_names = eval(file_names)
+    excluded_dirs = {
+        "node_modules",
+        "vendor",
+        "venv",
+        "env",
+        ".venv",
+        ".env",
+        "build",
+        "dist",
+        "public",
+        "m2",
+        "lib",
+    }
+
+    for root, dirs, files in os.walk(source_folder):
+        dirs[:] = [d for d in dirs if d not in excluded_dirs]
+        for file_name in file_names:
+            if file_name in files:
+                source_file_path = os.path.join(root, file_name)
+                print(f"Source File Path: {source_file_path}")
+                total_testcases_passed += parse_test_result(source_file_path)
+
+    return total_testcases_passed, total_testcases
 
 
 def json_parser(code_text: str):
@@ -205,6 +292,13 @@ def download_project_files(question_id, project_url):
         # Remove the zip file
         os.remove(file_name)
 
+    # Set full permissions (777) recursively for all files and directories
+    for root, dirs, files in os.walk(f"solutions/{question_id}"):
+        for d in dirs:
+            os.chmod(os.path.join(root, d), 0o777)  # Full permissions for directories
+        for f in files:
+            os.chmod(os.path.join(root, f), 0o777)  # Full permissions for files
+
 
 def parse_project_files(question_id):
     """
@@ -247,7 +341,7 @@ def get_model_response(model, sub_type, problem_description, files):
     Returns:
         str: The response from the model.
     """
-    prompt = f"Complete the {sub_type} project. Provide me the response in json format: {{'<relative_path>/file_name_1': 'file_content_1', '<relative_path>/file_name_2': 'file_content_2'}} only for the required files needed to solve the problem. Do not provide any additional instructions. Provide the relative file path as a key in json object just like how it is provided in the attached files in prompt. \nProblem Statement:{problem_description}\n\nProject Files: {files}"
+    prompt = f"Complete the {sub_type} project. Provide me the response in json format in a json code block: {{'<relative_path>/file_name_1': 'file_content_1', '<relative_path>/file_name_2': 'file_content_2'}} only for the required files needed to solve the problem. Do not provide any additional instructions. Provide the relative file path as a key in json object just like how it is provided in the attached files in prompt. \nProblem Statement:{problem_description}\n\nProject Files: {files}"
     # print(f"Prompt: {prompt}")
     url = "https://api.openai.com/v1/chat/completions"
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
@@ -281,20 +375,30 @@ def update_project_files(question_id, solution_files):
             file_path = os.path.join(path, key)
         else:
             file_path = key
-        with open(file_path, "w") as f:
-            f.write(file_content)
+        try:
+            with open(file_path, "w") as f:
+                f.write(file_content)
+        except FileNotFoundError as e:
+            os.makedirs(os.path.dirname(file_path), exist_ok=True)
+            with open(file_path, "w") as f:
+                f.write(file_content)
 
 
 def main():
     # get model name from the user
     model = input("Enter the model name: ")
     pass_k = input("Enter the pass@k: ")
-    num_of_questions = input("Enter the number of questions to benchmark: ")
+    # num_of_questions = input("Enter the number of questions to benchmark: ")
 
     print("Fetching all the project questions")
-    df = pd.read_csv("project_questions.csv")
-    if num_of_questions:
-        df = df.head(int(num_of_questions))
+    df = pd.read_csv("project_questions_v3.csv")
+    df["model"] = model
+    # if num_of_questions:
+    #     df = df.head(int(num_of_questions))
+
+    # df = df[df["id"] == 1810885]
+    # df.reset_index(drop=True, inplace=True)
+    pass_k_results = pd.DataFrame()
 
     for i in range(1, int(pass_k) + 1):
         print(f"Starting the project questions benchmarking for pass@{i}")
@@ -322,6 +426,7 @@ def main():
                 df["problem_statement"].values[index],
                 files,
             )
+            # print(f"Response: {response}")
 
             print(
                 f"Step 4: Parsing the solution files for question_id: {df['id'].values[index]}"
@@ -355,8 +460,17 @@ def main():
                 output = run_project_tests(container, df["test_command"].values[index])
                 df.loc[index, "output"] = output
 
+                print(f"Step 10: Analyze Test case result: {df['id'].values[index]}")
+                total_testcases_passed, total_testcases = analyze_test_case_files(
+                    df["id"].values[index],
+                    df["testcases"].values[index],
+                    df["testcase_files"].values[index],
+                )
+                df.loc[index, "total_testcases_passed"] = total_testcases_passed
+                df.loc[index, "total_testcases"] = total_testcases
+
                 print(
-                    f"Step 9: Cleaning up the docker container and project directory for question_id: {df['id'].values[index]}"
+                    f"Step 11: Cleaning up the docker container and project directory for question_id: {df['id'].values[index]}"
                 )
                 clean_up(
                     str(df["id"].values[index]),
@@ -369,8 +483,37 @@ def main():
                 )
 
             print("---------------------------------------------------")
-        df.to_csv("project_questions_output.csv", index=False)
-        print("Completed the project questions benchmarking")
+        df.to_csv(f"output_csv/project_questions_output_pass_{i}.csv", index=False)
+        print(f"Completed the project questions benchmarking for pass@{i}")
+
+        # Append the results to pass_k_results
+        pass_k_results = pd.concat([pass_k_results, df], ignore_index=True)
+
+    # Calculate the average testcases passed for each question and final pass@k score
+    pass_k_results = (
+        pass_k_results.groupby("id")
+        .agg(
+            name=("name", "first"),
+            type=("type", "first"),
+            problem_statement=("problem_statement", "first"),
+            project_url=("project_url", "first"),
+            sub_type=("sub_type", "first"),
+            test_command=("test_command", "first"),
+            testcases=("testcases", "first"),
+            testcase_files=("testcase_files", "first"),
+            avg_testcases_passed=("total_testcases_passed", "mean"),
+            total_testcases=("total_testcases", "first"),
+            model=("model", "first"),
+        )
+        .reset_index()
+    )
+
+    pass_k_results[f"pass_{pass_k}"] = (
+        pass_k_results["avg_testcases_passed"] == pass_k_results["total_testcases"]
+    )
+
+    # Store the final pass@k results
+    pass_k_results.to_csv(f"pass-k-results-{model}.csv", index=False)
 
 
 if __name__ == "__main__":
