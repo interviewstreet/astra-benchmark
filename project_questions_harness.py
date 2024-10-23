@@ -7,8 +7,10 @@ import os
 import docker
 import docker.errors
 import shutil
+import time
 import xml.etree.ElementTree as ET
 from dotenv import load_dotenv
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 
 load_dotenv()
@@ -45,6 +47,76 @@ allowed_file_extensions = [
     ".tsx",
     ".scss" ".html.erb",
 ]
+
+
+def benchmark_question(row, model, pass_k):
+    question_id = row["id"]
+
+    print(f"Starting benchmarking for question_id: {question_id}, pass@{pass_k}")
+
+    print(f"Step 1: Downloading the project files for question_id: {question_id}")
+    download_project_files(question_id, row["project_url"])
+
+    print(f"Step 2: Parsing the project files for question_id: {question_id}")
+    files = parse_project_files(question_id)
+
+    print(
+        f"Step 3: Generating the solution for question_id: {question_id} from model: {model}"
+    )
+    response = get_model_response(
+        model,
+        row["sub_type"],
+        row["problem_statement"],
+        files,
+    )
+
+    solution_files = json_parser(response)
+
+    if solution_files:
+        print(
+            f"Step 5: Updating the project files with the solution for question_id: {question_id}"
+        )
+        update_project_files(question_id, solution_files)
+
+        print(
+            f"Step 6: Downloading the docker image for project type: {row['sub_type']}"
+        )
+        image_name = download_docker_image(row["sub_type"])
+
+        print(f"Step 7: Running the docker container for question_id: {question_id}")
+        container = run_docker_container(
+            image_name,
+            f"{os.getcwd()}/solutions/{question_id}",
+            str(question_id),
+        )
+
+        print(f"Step 8: Running the project tests for question_id: {question_id}")
+        output = run_project_tests(container, row["test_command"])
+        row["output"] = output
+
+        print(f"Step 10: Analyze Test case result for question_id: {question_id}")
+        total_testcases_passed, total_testcases = analyze_test_case_files(
+            question_id,
+            row["testcases"],
+            row["testcase_files"],
+        )
+        row["total_testcases_passed"] = total_testcases_passed
+        row["total_testcases"] = total_testcases
+
+        print(
+            f"Step 11: Cleaning up the docker container and project directory for question_id: {question_id}"
+        )
+        clean_up(
+            str(question_id),
+            f"{os.getcwd()}/solutions/{question_id}",
+        )
+
+    else:
+        print(f"Solution files not found for question_id: {question_id}")
+
+    print(f"Completed benchmarking for question_id: {question_id}, pass@{pass_k}")
+
+    return row
 
 
 def download_docker_image(project_type):
@@ -269,28 +341,69 @@ def json_parser(code_text: str):
         return {}
 
 
-def download_project_files(question_id, project_url):
+def download_project_files(question_id, project_url, retries=3):
     """
-    Download and extract project files from a URL.
+    Download and extract project files from a URL, with retry and integrity checks.
 
     Args:
         question_id (str): The ID of the question.
         project_url (str): The URL to download the project files from.
+        retries (int): The number of retry attempts in case of failure (default: 3).
     """
     url = project_url
     file_name = url.split("/")[-1]
-    response = requests.get(url)
-    with open(file_name, "wb") as file:
-        file.write(response.content)
-        # unzip the file in a directory, delete the directory if it exists
-        with zipfile.ZipFile(file_name, "r") as zip_ref:
-            if not os.path.exists(f"solutions/{question_id}"):
-                zip_ref.extractall(f"solutions/{question_id}")
-                print(f"Project files fetched and saved at /solutions/{question_id}")
-            else:
-                print(f"Directory already exists at /solutions/{question_id}")
-        # Remove the zip file
-        os.remove(file_name)
+    attempt = 0
+    success = False
+
+    while attempt < retries and not success:
+        try:
+            # Download the file
+            print(
+                f"Downloading project files for question_id: {question_id} (attempt {attempt + 1})"
+            )
+            response = requests.get(url)
+            with open(file_name, "wb") as file:
+                file.write(response.content)
+
+            # Check and extract the zip file
+            with zipfile.ZipFile(file_name, "r") as zip_ref:
+                # Check if the zip file is valid
+                bad_file = zip_ref.testzip()
+                if bad_file:
+                    raise zipfile.BadZipFile(f"Corrupted file found: {bad_file}")
+
+                # Create solutions directory if it doesn't exist, and extract files
+                extract_dir = f"solutions/{question_id}"
+                if os.path.exists(extract_dir):
+                    print(
+                        f"Directory already exists at {extract_dir}, deleting and recreating it."
+                    )
+                    shutil.rmtree(extract_dir)  # Remove existing directory
+
+                zip_ref.extractall(extract_dir)
+                print(f"Project files fetched and saved at {extract_dir}")
+
+            # Remove the downloaded zip file after successful extraction
+            os.remove(file_name)
+            success = True
+
+        except zipfile.BadZipFile as e:
+            print(f"Error: {e}. The file seems corrupted. Retrying...")
+            attempt += 1
+            os.remove(file_name)  # Remove corrupted zip file before retrying
+
+        except Exception as e:
+            print(
+                f"Unexpected error during download or extraction for question_id {question_id}: {e}"
+            )
+            attempt += 1
+            if os.path.exists(file_name):
+                os.remove(file_name)  # Clean up the zip file if it exists
+
+    if not success:
+        raise Exception(
+            f"Failed to download and extract project files for question_id {question_id} after {retries} attempts."
+        )
 
     # Set full permissions (777) recursively for all files and directories
     for root, dirs, files in os.walk(f"solutions/{question_id}"):
@@ -384,11 +497,32 @@ def update_project_files(question_id, solution_files):
                 f.write(file_content)
 
 
+def create_output_directories(model):
+    """
+    Create the output directories if they don't exist.
+    """
+    if not os.path.exists("output_csv"):
+        os.makedirs("output_csv")
+
+    if not os.path.exists("output_csv/pass_k_results"):
+        os.makedirs("output_csv/pass_k_results")
+
+    if not os.path.exists(f"output_csv/{model}"):
+        os.makedirs(f"output_csv/{model}")
+
+    if not os.path.exists(f"output_csv/pass_k_results/{model}"):
+        os.makedirs(f"output_csv/pass_k_results/{model}")
+
+
 def main():
     # get model name from the user
     model = input("Enter the model name: ")
     pass_k = input("Enter the pass@k: ")
+    timestamp = str(int(time.time()))
     # num_of_questions = input("Enter the number of questions to benchmark: ")
+
+    print("Creating the output directories")
+    create_output_directories(model)
 
     print("Fetching all the project questions")
     df = pd.read_csv("project_questions_v3.csv")
@@ -402,92 +536,25 @@ def main():
 
     for i in range(1, int(pass_k) + 1):
         print(f"Starting the project questions benchmarking for pass@{i}")
+        # Parallelize the benchmarking process for each question
+        result_df = pd.DataFrame()
+        with ProcessPoolExecutor(max_workers=6) as executor:
+            futures = [
+                executor.submit(benchmark_question, row, model, i)
+                for _, row in df.iterrows()
+            ]
 
-        for index, row in df.iterrows():
-            print("---------------------------------------------------")
-            print(
-                f"Step 1: Downloading the project files for question_id: {df['id'].values[index]}"
-            )
-            download_project_files(
-                df["id"].values[index], df["project_url"].values[index]
-            )
-
-            print(
-                f"Step 2: Parsing the project files for question_id: {df['id'].values[index]}"
-            )
-            files = parse_project_files(df["id"].values[index])
-
-            print(
-                f"Step 3: Generating the solution for question_id: {df['id'].values[index]} from model: {model}"
-            )
-            response = get_model_response(
-                model,
-                df["sub_type"].values[index],
-                df["problem_statement"].values[index],
-                files,
-            )
-            # print(f"Response: {response}")
-
-            print(
-                f"Step 4: Parsing the solution files for question_id: {df['id'].values[index]}"
-            )
-            solution_files = json_parser(response)
-
-            if solution_files:
-                print(
-                    f"Step 5: Updating the project files with the solution for question_id: {df['id'].values[index]}"
+            # Collect the results as they complete
+            for future in as_completed(futures):
+                result_row = future.result()
+                result_df = pd.concat(
+                    [result_df, pd.DataFrame([result_row])], ignore_index=True
                 )
-                update_project_files(df["id"].values[index], solution_files)
-
-                print(
-                    f"Step 6: Downloading the docker image for project type: {df['sub_type'].values[index]}"
-                )
-                image_name = download_docker_image(df["sub_type"].values[index])
-
-                print(
-                    f"Step 7: Running the docker container for question_id: {df['id'].values[index]}"
-                )
-                container = run_docker_container(
-                    image_name,
-                    f"{os.getcwd()}/solutions/{df['id'].values[index]}",
-                    str(df["id"].values[index]),
-                )
-
-                print(
-                    f"Step 8: Running the project tests for question_id: {df['id'].values[index]}"
-                )
-                # Run the project tests in the docker container
-                output = run_project_tests(container, df["test_command"].values[index])
-                df.loc[index, "output"] = output
-
-                print(f"Step 10: Analyze Test case result: {df['id'].values[index]}")
-                total_testcases_passed, total_testcases = analyze_test_case_files(
-                    df["id"].values[index],
-                    df["testcases"].values[index],
-                    df["testcase_files"].values[index],
-                )
-                df.loc[index, "total_testcases_passed"] = total_testcases_passed
-                df.loc[index, "total_testcases"] = total_testcases
-
-                print(
-                    f"Step 11: Cleaning up the docker container and project directory for question_id: {df['id'].values[index]}"
-                )
-                clean_up(
-                    str(df["id"].values[index]),
-                    f"{os.getcwd()}/solutions/{df['id'].values[index]}",
-                )
-
-            else:
-                print(
-                    f"Solution files not found for question_id: {df['id'].values[index]}"
-                )
-
-            print("---------------------------------------------------")
-        df.to_csv(f"output_csv/project_questions_output_pass_{i}.csv", index=False)
-        print(f"Completed the project questions benchmarking for pass@{i}")
-
-        # Append the results to pass_k_results
-        pass_k_results = pd.concat([pass_k_results, df], ignore_index=True)
+        result_df.to_csv(
+            f"output_csv/{model}/project_questions_output_pass_{i}_{timestamp}.csv",
+            index=False,
+        )
+        pass_k_results = pd.concat([pass_k_results, result_df], ignore_index=True)
 
     # Calculate the average testcases passed for each question and final pass@k score
     pass_k_results = (
@@ -513,7 +580,10 @@ def main():
     )
 
     # Store the final pass@k results
-    pass_k_results.to_csv(f"pass-k-results-{model}.csv", index=False)
+    pass_k_results.to_csv(
+        f"output_csv/pass_k_results/{model}/pass_k_results_{model}_{timestamp}.csv",
+        index=False,
+    )
 
 
 if __name__ == "__main__":
