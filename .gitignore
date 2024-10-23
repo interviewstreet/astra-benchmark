@@ -88,3 +88,7 @@ Thumbs.db
 # Cache files
 *.cache
 *.tmp
+
+testcases/
+project_questions_output*
+output_csv/
