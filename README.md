@@ -33,7 +33,7 @@ This project is designed to benchmark various project questions using different 
 
 ## Usage
 
-1. Prepare the `project_questions_v3.csv` file with the following columns:
+1. Prepare the `project_questions.csv` file with the following columns:
     - `id`: Unique identifier for the question
     - `name`: Name of the project
     - `type`: Type of the project
@@ -43,74 +43,50 @@ This project is designed to benchmark various project questions using different 
     - `test_command`: Command to run the tests
     - `testcases`: List of test cases
     - `testcase_files`: List of test case files
-   > Note - The `project_questions_v3.csv` file should be placed in the root directory. It is already present in the repo.
+    - `total_testcases`: Total number of test cases
+   > Note - The `project_questions.csv` file should be placed in the root directory. It is already present in the repo.
    
 2. Run the main script:
     ```sh
     python3 project_questions_harness.py
     ```
 
-3. Follow the prompts to enter the model name and pass@k value.
+3. Follow the prompts to enter the model name and the number of iterations.
+
+4. The script will run the benchmarking process for each question and while the benchmarking is running, the partial results will be stored in `output_csv/<model>/partial_output/project_questions_output_iteration_<k>_<timestamp>.csv` file.
+
+5. Once the iteration is completed the result is saved in the `output_csv/<model>/project_questions_output_iteration_<k>_<timestamp>.csv` file.
+
+6. To calculate the final pass@k results, run the following command after all the iterations are completed:
+    ```sh
+    python3 calculate_pass_k_results.py
+    ```
+   
+7. The final pass@k results will be saved in the `output_csv/pass_k_results/<model>/pass_k_results_<model>_<pass_k>.csv` file.
 
 
-## Output
+## Pass@K Calculation
 
-The script will create output directories and save the results in CSV files:
+Pass@k is a metric used to evaluate the performance of a large language model (LLM) by calculating the probability that at least one out of the top
+k generated attempts for a given task is correct.
 
-- `output_csv/<model>/project_questions_output_pass_<k>_<timestamp>.csv`: Contains the results for each pass@k iteration.
-- `output_csv/pass_k_results/<model>/pass_k_results_<model>_<timestamp>.csv`: Contains the final pass@k results
+Formula used:
+
+```
+1 - (1 - series.sum() / k) ** k
+```
+
+series.sum() represents the total count of successful (correct) outputs across the attempts for a task.
+k is the number of top attempts being evaluated (e.g., pass@1, pass@5).
 
 
-## Functions
+## Pass@1 Calculation for different values of k
+Pass@1 is a metric that measures the success rate of a model by calculating the proportion of tasks for which the first attempt is correct.
 
-### `benchmark_question(row, model, pass_k)`
+Formula used:
 
-Benchmarks a single question by downloading project files, generating solutions, running tests, and analyzing results.
+```
+series.sum() / k
+```
 
-### `download_docker_image(project_type)`
 
-Downloads the Docker image for the given project type.
-
-### `run_docker_container(image_name, project_path, container_name)`
-
-Runs a Docker container with the specified image and project path.
-
-### `clean_up(container_name, project_path)`
-
-Cleans up the Docker container and project directory.
-
-### `run_project_tests(container, test_command)`
-
-Runs the project tests in the Docker container.
-
-### `parse_test_result(file_path)`
-
-Parses the test result XML file and counts the passed test cases.
-
-### `analyze_test_case_files(question_id, testcases, file_names)`
-
-Analyzes the test case files and returns the number of passed test cases.
-
-### `json_parser(code_text)`
-
-Parses JSON content from a code block.
-
-### `download_project_files(question_id, project_url, retries=3)`
-
-Downloads and extracts project files from a URL, with retry and integrity checks.
-
-### `parse_project_files(question_id)`
-
-Parses project files and returns their content in JSON format.
-
-### `get_model_response(model, sub_type, problem_description, files)`
-
-Gets the model response for the given problem description and project files.
-
-### `update_project_files(question_id, solution_files)`
-
-Updates the project files with the solution files.
-
-### `create_output_directories(model)`
-
-Creates the output directories if they don't exist.
