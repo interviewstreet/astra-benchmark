@@ -92,3 +92,5 @@ Thumbs.db
 testcases/
 project_questions_output*
 output_csv/
+backup_outputs/
+pass_k_result/
