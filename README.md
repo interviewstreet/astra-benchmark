@@ -65,6 +65,16 @@ This project is designed to benchmark various project questions using different 
 7. The final pass@k results will be saved in the `output_csv/pass_k_results/<model>/pass_k_results_<model>_<pass_k>.csv` file.
 
 
+## Prompt
+```
+Complete the {sub_type} project. Provide me the response in json format in a json code block: 
+{{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}} 
+only for the required files needed to solve the problem. 
+Do not provide any additional instructions. 
+Provide the relative file path as a key in json object just like how it is provided in the attached files in prompt. 
+\nProblem Statement:{problem_description}\n\nProject Files: {files}
+```
+
 ## Pass@K Calculation
 
 Pass@k is a metric used to evaluate the performance of a large language model (LLM) by calculating the probability that at least one out of the top
