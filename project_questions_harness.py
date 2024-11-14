@@ -9,6 +9,7 @@ import docker.errors
 import shutil
 import time
 import logging
+import boto3
 import xml.etree.ElementTree as ET
 from dotenv import load_dotenv
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -21,6 +22,12 @@ logging.basicConfig(
 load_dotenv()
 
 api_key = os.getenv("OPENAI_API_KEY")
+google_api_key = os.getenv("GOOGLE_API_KEY")
+if os.getenv("AWS_REGION") is not None and os.getenv("AWS_PROFILE") is not None:
+    aws_region = os.getenv("AWS_REGION")
+    aws_profile = os.getenv("AWS_PROFILE")
+    session = boto3.Session(region_name=aws_region, profile_name=aws_profile)
+    bedrock_client = session.client("bedrock-runtime")
 
 docker_images = {
     "angularjs": "cypress/browsers:node12.19.0-chrome86-ff82",
@@ -65,6 +72,13 @@ excluded_dirs = [
     "public",
     "m2",
     "lib",
+]
+
+gpt_models = ["gpt-4o", "o1-preview"]
+gemini_models = ["gemini-1.5-pro"]
+bedrock_models = [
+    "us.anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "us.meta.llama3-2-3b-instruct-v1:0",
 ]
 
 
@@ -178,6 +192,97 @@ def parse_project_files(question_id):
 
     final_files = json.dumps(final_files)
     return final_files
+
+
+def get_bedrock_response(model, sub_type, problem_description, files, retries=0):
+    """
+    Get the response for the given problem description and project files from Bedrock Model.
+
+    Args:
+        model (str): The name of the model.
+        sub_type (str): The type of the project.
+        problem_description (str): The description of the problem.
+        files (str): The JSON string containing project files.
+        retries (int): The number of retry attempts in case of failure (default: 0).
+
+    Returns:
+        str: The response from the model.
+    """
+    global bedrock_client
+    if retries > 2:
+        logging.error(f"Failed to get model response after {retries} attempts.")
+        return ""
+
+    prompt = f'Complete the {sub_type} project. Provide me the response in json format in a single json code block: {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}} only for the required files needed to solve the problem. The response format should be a correct json format, with file_name as key and file_contnet as value. Do not provide any additional instructions. Provide the relative file path as a key in json object just like how it is provided in the attached files in prompt. \nProblem Statement:{problem_description}\n\nProject Files: {files}'
+
+    try:
+        response = bedrock_client.converse(
+            modelId=model,
+            messages=[
+                {"role": "user", "content": [{"text": f"{prompt}"}]},
+            ],
+        )
+        if response.get("ResponseMetadata").get("HTTPStatusCode") == 200:
+            return response.get("output").get("message").get("content")[0].get("text")
+        else:
+            logging.error(
+                f"Error in bedrock_response: Model Name: {model}, Status Code: {response.status_code}, Response: {response.text}"
+            )
+            return get_bedrock_response(
+                model, sub_type, problem_description, files, retries + 1
+            )
+    except Exception as e:
+        logging.error(f"Error in bedrock_response: {e}")
+        return get_bedrock_response(
+            model, sub_type, problem_description, files, retries + 1
+        )
+
+
+def get_gemini_response(
+    model, sub_type, problem_description, files, retries=0, api_key=None
+):
+    """
+    Get the response for the given problem description and project files from Gemini Model.
+
+    Args:
+        model (str): The name of the model.
+        sub_type (str): The type of the project.
+        problem_description (str): The description of the problem.
+        files (str): The JSON string containing project files.
+        retries (int): The number of retry attempts in case of failure (default: 0).
+
+    Returns:
+        str: The response from the model.
+    """
+    if retries > 2:
+        logging.error(f"Failed to get model response after {retries} attempts.")
+        return ""
+    prompt = f'Complete the {sub_type} project. Provide me the response in json format in a json code block: {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}} only for the required files needed to solve the problem. Do not provide any additional instructions. Provide the relative file path as a key in json object just like how it is provided in the attached files in prompt. \nProblem Statement:{problem_description}\n\nProject Files: {files}'
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    headers = {"Content-Type": "application/json"}
+    payload = {"contents": [{"parts": [{"text": prompt}]}]}
+
+    try:
+        response = requests.post(url, headers=headers, data=json.dumps(payload))
+
+        if response.status_code == 200:
+            response = response.json()
+            logging.info(
+                f"Response: {response['candidates'][0]['content']['parts'][0]['text']}"
+            )
+            return response["candidates"][0]["content"]["parts"][0]["text"]
+        else:
+            logging.error(
+                f"Error in gemini model_response: Model Name: {model}, Status Code: {response.status_code}, Response: {response.text}"
+            )
+            return get_gemini_response(
+                model, sub_type, problem_description, files, retries + 1, api_key
+            )
+    except Exception as e:
+        logging.error(f"Failed to get model response: {e}")
+        return get_gemini_response(
+            model, sub_type, problem_description, files, retries + 1, api_key
+        )
 
 
 def get_model_response(model, sub_type, problem_description, files, retries=0):
@@ -469,12 +574,24 @@ def benchmark_question(row, model, iteration):
         logging.info(
             f"Step 3: Generating the solution for question_id: {question_id} from model: {model}"
         )
-        response = get_model_response(
-            model,
-            row["sub_type"],
-            row["problem_statement"],
-            files,
-        )
+        response = ""
+        if model in gpt_models:
+            response = get_model_response(
+                model, row["sub_type"], row["problem_statement"], files
+            )
+        elif model in gemini_models:
+            response = get_gemini_response(
+                model,
+                row["sub_type"],
+                row["problem_statement"],
+                files,
+                api_key=google_api_key,
+            )
+        elif model in bedrock_models:
+            response = get_bedrock_response(
+                model, row["sub_type"], row["problem_statement"], files
+            )
+
         # logging.info(f"Model Response: {response}")
 
         solution_files = json_parser(response)
