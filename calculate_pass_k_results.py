@@ -47,11 +47,13 @@ def main():
     create_output_directories(model)
 
     csv_files = [file for file in os.listdir(folder_path) if file.endswith(".csv")]
-    if len(csv_files) != pass_k:
+    if len(csv_files) < pass_k:
         logging.error(
             f"Value of pass_k should be less than or equal to the number of output files in the folder {folder_path}"
         )
         return
+    else:
+        csv_files = csv_files[:pass_k]
     dataframes = []
 
     for file in csv_files:
