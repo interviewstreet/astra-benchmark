@@ -60,7 +60,7 @@ This project is designed to benchmark various project questions using different 
 
 4. The script will run the benchmarking process for each question and while the benchmarking is running, the partial results will be stored in `output_csv/<model>/partial_output/project_questions_output_iteration_<k>_<timestamp>.csv` file.
 
-5. Once the iteration is completed the result is saved in the `output_csv/<model>/project_questions_output_iteration_<k>_<timestamp>.csv` file.
+5. Once the iteration is completed the result is saved in the `output_csv/<model>/project_questions_output_iteration_<k>_<model_response_format>_<timestamp>.csv` file.
 
 6. To calculate the final pass@k results, run the following command after all the iterations are completed:
     ```sh
@@ -70,7 +70,7 @@ This project is designed to benchmark various project questions using different 
 7. The final pass@k results will be saved in the `output_csv/pass_k_results/<model>/pass_k_results_<model>_<pass_k>.csv` file.
 
 
-## Old Prompt
+## Old JSON Prompt
 ```
 Complete the {sub_type} project. Provide me the response in json format in a json code block: 
 {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}} 
@@ -80,7 +80,7 @@ Provide the relative file path as a key in json object just like how it is provi
 \nProblem Statement:{problem_description}\n\nProject Files: {files}
 ```
 
-## New Prompt
+## New JSON Prompt
 ```
 Complete the {sub_type} project. Follow these instructions carefully:
 1. Provide your complete response within a JSON code block, like this:
@@ -92,6 +92,31 @@ Complete the {sub_type} project. Follow these instructions carefully:
     - Values: File content as a string.
 5. Ensure that the file content is properly escaped for JSON formatting. However, do not escape the characters required by the code syntax in the file content, such as \'#\', \'$\'.
 6. Always escape line breaks and tabs in file content.
+
+Problem Statement:{problem_description}
+
+Project Files: {files}
+```
+
+### XML Prompt
+```
+Complete the {sub_type} project. Provide me the response in xml format in a xml code block only for the required files needed to solve the problem.
+Format:
+
+<files>
+    <file>
+        <path>relative/path/to/file_1</path>
+        <content><![CDATA[ // This is file_content_1 ]]></content>
+    </file>
+    <file>
+        <path>relative/path/to/file_2</path>
+        <content><![CDATA[ //This is file_content_2 ]]</content>
+    </file>
+</files>
+
+Do not provide any additional instructions.
+Provide the relative file path in xml object just like how it is provided in the attached files in prompt.
+Ensure that the xml is properly escaped wherever it is required, and verify that the XML format is always well formed.
 
 Problem Statement:{problem_description}
 

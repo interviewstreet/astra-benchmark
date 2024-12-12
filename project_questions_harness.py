@@ -783,7 +783,7 @@ def main():
     # Load the questions
     df = pd.read_csv("project_questions_v4.csv")
     df["model"] = model
-    df = df.head(1)  # For testing purposes
+    # df = df.head(3)  # For testing purposes
 
     current_iteration = 0
     last_processed_qid = 0
