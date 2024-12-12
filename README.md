@@ -29,7 +29,12 @@ This project is designed to benchmark various project questions using different 
 4. Create a `.env` file in the root directory and add your OpenAI API key:
     ```env
     OPENAI_API_KEY=your_openai_api_key
+    GOOGLE_API_KEY=your_google_api_key
+    AWS_REGION=your_aws_region
+    AWS_PROFILE=your_aws_profile
     ```
+
+5. Make sure access to the Claude model in AWS Bedrock is enabled before accessing it.
 
 ## Usage
 
@@ -65,7 +70,7 @@ This project is designed to benchmark various project questions using different 
 7. The final pass@k results will be saved in the `output_csv/pass_k_results/<model>/pass_k_results_<model>_<pass_k>.csv` file.
 
 
-## Prompt
+## Old Prompt
 ```
 Complete the {sub_type} project. Provide me the response in json format in a json code block: 
 {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}} 
@@ -74,6 +79,30 @@ Do not provide any additional instructions.
 Provide the relative file path as a key in json object just like how it is provided in the attached files in prompt. 
 \nProblem Statement:{problem_description}\n\nProject Files: {files}
 ```
+
+## New Prompt
+```
+Complete the {sub_type} project. Follow these instructions carefully:
+1. Provide your complete response within a JSON code block, like this:
+```json {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}}```
+2. Include only the required files needed to solve the problem and do not provide any additional instructions or explanations outside the JSON code block.
+3.Verify that the resulting JSON is always parsable.
+4. Format your response as a JSON object with the following structure:
+    - Keys: Relative file paths (e.g., "<relative_path>/file_name")
+    - Values: File content as a string.
+5. Ensure that the file content is properly escaped for JSON formatting. However, do not escape the characters required by the code syntax in the file content, such as \'#\', \'$\'.
+6. Always escape line breaks and tabs in file content.
+
+Problem Statement:{problem_description}
+
+Project Files: {files}
+```
+
+## Supported Models
+1. `gpt-4o`
+2. `o1-preview`
+3. `claude-3.5-sonnet`
+4. `gemini-1.5-pro`
 
 ## Pass@K Calculation
 

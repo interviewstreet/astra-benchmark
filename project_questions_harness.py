@@ -76,10 +76,7 @@ excluded_dirs = [
 
 gpt_models = ["gpt-4o", "o1-preview"]
 gemini_models = ["gemini-1.5-pro"]
-bedrock_models = [
-    "us.anthropic.claude-3-5-sonnet-20241022-v2:0",
-    "us.meta.llama3-2-3b-instruct-v1:0",
-]
+bedrock_models = {"claude-3.5-sonnet": "us.anthropic.claude-3-5-sonnet-20241022-v2:0"}
 
 
 def create_output_directories(model):
@@ -194,6 +191,14 @@ def parse_project_files(question_id):
     return final_files
 
 
+def generate_prompt(sub_type, problem_description, files):
+    prompt = open("prompts/json_prompt.txt", "r").read()
+    prompt = prompt.format(
+        sub_type=sub_type, problem_description=problem_description, files=files
+    )
+    return prompt
+
+
 def get_bedrock_response(model, sub_type, problem_description, files, retries=0):
     """
     Get the response for the given problem description and project files from Bedrock Model.
@@ -213,8 +218,8 @@ def get_bedrock_response(model, sub_type, problem_description, files, retries=0)
         logging.error(f"Failed to get model response after {retries} attempts.")
         return ""
 
-    prompt = f'Complete the {sub_type} project. Provide me the response in json format in a single json code block: {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}} only for the required files needed to solve the problem. The response format should be a correct json format, with file_name as key and file_contnet as value. Do not provide any additional instructions. Provide the relative file path as a key in json object just like how it is provided in the attached files in prompt. \nProblem Statement:{problem_description}\n\nProject Files: {files}'
-
+    prompt = generate_prompt(sub_type, problem_description, files)
+    # print(f"Prompt: {prompt}")
     try:
         response = bedrock_client.converse(
             modelId=model,
@@ -250,6 +255,7 @@ def get_gemini_response(
         problem_description (str): The description of the problem.
         files (str): The JSON string containing project files.
         retries (int): The number of retry attempts in case of failure (default: 0).
+        api_key (str): The API key for the Gemini model.
 
     Returns:
         str: The response from the model.
@@ -257,7 +263,7 @@ def get_gemini_response(
     if retries > 2:
         logging.error(f"Failed to get model response after {retries} attempts.")
         return ""
-    prompt = f'Complete the {sub_type} project. Provide me the response in json format in a json code block: {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}} only for the required files needed to solve the problem. Do not provide any additional instructions. Provide the relative file path as a key in json object just like how it is provided in the attached files in prompt. \nProblem Statement:{problem_description}\n\nProject Files: {files}'
+    prompt = generate_prompt(sub_type, problem_description, files)
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     headers = {"Content-Type": "application/json"}
     payload = {"contents": [{"parts": [{"text": prompt}]}]}
@@ -285,7 +291,7 @@ def get_gemini_response(
         )
 
 
-def get_model_response(model, sub_type, problem_description, files, retries=0):
+def get_gpt_response(model, sub_type, problem_description, files, retries=0):
     """
     Get the model response for the given problem description and project files.
 
@@ -303,7 +309,7 @@ def get_model_response(model, sub_type, problem_description, files, retries=0):
         logging.error(f"Failed to get model response after {retries} attempts.")
         return ""
 
-    prompt = f'Complete the {sub_type} project. Follow these instructions carefully: 1. Provide your complete response within a JSON code block, like this: ```json {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}}```\n\n 2. Include only the required files needed to solve the problem and do not provide any additional instructions or explanations outside the JSON code block.\n\n 3.Verify that the resulting JSON is always parsable.\n\n 4. Format your response as a JSON object with the following structure: \n\r - Keys: Relative file paths (e.g., "<relative_path>/file_name")\n\r - Values: File content as a string.\n\n 5. Ensure that the file content is properly escaped for JSON formatting. However, do not escape the characters required by the code syntax in the file content, such as \'#\', \'$\'.\n\n 6. Always escape line breaks and tabs in file content. \nProblem Statement:{problem_description}\n\nProject Files: {files}'
+    prompt = generate_prompt(sub_type, problem_description, files)
     # print(f"Prompt: {prompt}")
     url = "https://api.openai.com/v1/chat/completions"
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
@@ -320,12 +326,12 @@ def get_model_response(model, sub_type, problem_description, files, retries=0):
             logging.error(
                 f"Error in model_response: Model Name: {model}, Status Code: {response.status_code}, Response: {response.text}"
             )
-            return get_model_response(
+            return get_gpt_response(
                 model, sub_type, problem_description, files, retries + 1
             )
     except Exception as e:
         logging.error(f"Error in model_response: {e}, Retrying...")
-        return get_model_response(
+        return get_gpt_response(
             model, sub_type, problem_description, files, retries + 1
         )
 
@@ -576,7 +582,7 @@ def benchmark_question(row, model, iteration):
         )
         response = ""
         if model in gpt_models:
-            response = get_model_response(
+            response = get_gpt_response(
                 model, row["sub_type"], row["problem_statement"], files
             )
         elif model in gemini_models:
@@ -588,11 +594,13 @@ def benchmark_question(row, model, iteration):
                 api_key=google_api_key,
             )
         elif model in bedrock_models:
+            model_name = bedrock_models[model]
             response = get_bedrock_response(
-                model, row["sub_type"], row["problem_statement"], files
+                model_name, row["sub_type"], row["problem_statement"], files
             )
 
         # logging.info(f"Model Response: {response}")
+        row["model_response"] = response
 
         solution_files = json_parser(response)
 
@@ -667,6 +675,7 @@ def main():
     workers = int(
         input("Enter the number of workers (default=2): ") or 2
     )  # Select the number of workers based on the CPU cores
+
     timestamp = str(int(time.time()))
 
     logging.info(f"Model: {model}, Iterations: {iterations}, Workers: {workers}")
@@ -677,7 +686,7 @@ def main():
     # Load the questions
     df = pd.read_csv("project_questions_v4.csv")
     df["model"] = model
-    # df = df.head(3)  # For testing purposes
+    # df = df.head(1)  # For testing purposes
 
     current_iteration = 0
     last_processed_qid = 0
