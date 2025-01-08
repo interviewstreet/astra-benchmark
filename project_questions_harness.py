@@ -74,7 +74,7 @@ excluded_dirs = [
     "lib",
 ]
 
-gpt_models = ["gpt-4o", "o1-preview"]
+gpt_models = ["gpt-4o", "o1-preview", "o1"]
 gemini_models = ["gemini-1.5-pro"]
 bedrock_models = {"claude-3.5-sonnet": "us.anthropic.claude-3-5-sonnet-20241022-v2:0"}
 
