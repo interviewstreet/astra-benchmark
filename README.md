@@ -38,6 +38,15 @@ This project is designed to benchmark various project questions using different 
 
 ## Usage
 
+> **WARNING**
+> Running this evaluation harness can be resource intensive. For optimal performance, we recommend running the evaluation harness
+> on a machine with at least 16GB of RAM and 8 CPU cores. To optimize performance, you may need to experiment with the number of
+> workers attribute in the `project_questions_harness.py` script. If using Docker Desktop, ensure your virtual disk space is 
+> increased to approximately 120GB of free storage. We recommend using around 2-4 workers.
+
+> **NOTE:**
+> The `project_questions.csv` file should be placed in the root directory. It is already present in the repo.
+
 1. Prepare the `project_questions.csv` file with the following columns:
     - `id`: Unique identifier for the question
     - `name`: Name of the project
@@ -49,14 +58,13 @@ This project is designed to benchmark various project questions using different 
     - `testcases`: List of test cases
     - `testcase_files`: List of test case files
     - `total_testcases`: Total number of test cases
-   > Note - The `project_questions.csv` file should be placed in the root directory. It is already present in the repo.
    
 2. Run the main script:
     ```sh
     python3 project_questions_harness.py
     ```
 
-3. Follow the prompts to enter the model name and the number of iterations.
+3. Follow the prompts to enter the model name, the number of iterations and the response format (json or xml). We would recommend using XML format. 
 
 4. The script will run the benchmarking process for each question and while the benchmarking is running, the partial results will be stored in `output_csv/<model>/partial_output/project_questions_output_iteration_<k>_<timestamp>.csv` file.
 
@@ -85,12 +93,14 @@ Provide the relative file path as a key in json object just like how it is provi
 Complete the {sub_type} project. Follow these instructions carefully:
 1. Provide your complete response within a JSON code block, like this:
 ```json {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}}```
-2. Include only the required files needed to solve the problem and do not provide any additional instructions or explanations outside the JSON code block.
+2. Include only the required files needed to solve the problem and do not provide any additional instructions or 
+explanations outside the JSON code block.
 3.Verify that the resulting JSON is always parsable.
 4. Format your response as a JSON object with the following structure:
     - Keys: Relative file paths (e.g., "<relative_path>/file_name")
     - Values: File content as a string.
-5. Ensure that the file content is properly escaped for JSON formatting. However, do not escape the characters required by the code syntax in the file content, such as \'#\', \'$\'.
+5. Ensure that the file content is properly escaped for JSON formatting. However, do not escape the characters required 
+by the code syntax in the file content, such as \'#\', \'$\'.
 6. Always escape line breaks and tabs in file content.
 
 Problem Statement:{problem_description}
@@ -100,7 +110,8 @@ Project Files: {files}
 
 ### XML Prompt
 ```
-Complete the {sub_type} project. Provide me the response in xml format in a xml code block only for the required files needed to solve the problem.
+Complete the {sub_type} project. Provide me the response in xml format in a xml code block only for the required files 
+needed to solve the problem.
 Format:
 
 <files>
@@ -128,6 +139,7 @@ Project Files: {files}
 2. `o1-preview`
 3. `claude-3.5-sonnet`
 4. `gemini-1.5-pro`
+5. `o1`
 
 ## Pass@K Calculation
 
@@ -152,5 +164,31 @@ Formula used:
 ```
 series.sum() / k
 ```
+
+## Standard Deviation Calculation
+Standard deviation is a crucial metric for understanding the consistency and reliability of a model's performance. It measures the amount of variation or dispersion of test case scores from the average score. A low standard deviation indicates consistent performance, while a high standard deviation suggests variability in performance.
+
+Formula used:
+
+```aiignore
+The score for each solution i of problem j is:
+
+Score(i,j) = p(i,j) / T(j)
+
+For each problem j, the Standard Deviation of scores across k solutions is:
+
+SD(j) = sqrt((1/k) * Σ(i=1 to k) (Score(i,j) - Average_Score(j))²)
+
+Where:
+
+Average_Score(j) = (1/k) * Σ(i=1 to k) Score(i,j)
+
+is the average score for problem j.
+
+The Average Standard Deviation across all N problems is:
+
+Average_Standard_Deviation = (1/N) * Σ(j=1 to N) SD(j)
+```
+
 
 

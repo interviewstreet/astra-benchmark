@@ -403,12 +403,13 @@ def json_parser(code_text: str):
     # If json blocks are found, return them; otherwise, return an empty json
     if match:
         json_text = match.group(1).strip()
-        try:
-            return json.loads(json_text)
-        except Exception as e:
-            raise Exception(f"Error in json_parser: {e}")
     else:
-        return {}
+        json_text = code_text.strip()
+
+    try:
+        return json.loads(json_text)
+    except Exception as e:
+        raise Exception(f"Error in json_parser: {e}")
 
 
 def xml_parser(code_text: str):
