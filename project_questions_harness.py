@@ -388,6 +388,17 @@ def get_gpt_response(
         )
 
 
+def handle_json_parse_error(json_text):
+    json_text = (
+        json_text.replace("\$", "$")
+        .replace("\#", "#")
+        .replace("\\n", "\n")
+        .replace("\\t", "\t")
+        .replace("\\r", "\r")
+    )
+    return json_text
+
+
 def json_parser(code_text: str):
     """
     Parse JSON content from a code block.
@@ -409,7 +420,11 @@ def json_parser(code_text: str):
     try:
         return json.loads(json_text)
     except Exception as e:
-        raise Exception(f"Error in json_parser: {e}")
+        try:
+            json_text = json.loads(handle_json_parse_error(json_text))
+            return json_text
+        except Exception as e:
+            raise Exception(f"Error in json_parser: {e}")
 
 
 def xml_parser(code_text: str):
@@ -763,6 +778,9 @@ def benchmark_question(row, model, iteration, model_response_format):
 
 def main():
     model = input("Enter the model name (default=gpt-4o): ") or "gpt-4o"
+    question_ids = (
+        input("Enter the question IDs (eg: 123, 382, 281) or 'all': ") or "all"
+    )
     iterations = int(
         input("Enter the number of times to iterate the entire dataset (default=1): ")
         or 1
@@ -782,8 +800,13 @@ def main():
     create_output_directories(model)
 
     # Load the questions
-    df = pd.read_csv("project_questions_v4.csv")
+    df = pd.read_csv("project_questions.csv")
     df["model"] = model
+    # Filter the questions based on the input
+    if question_ids != "all":
+        question_ids = [int(qid) for qid in question_ids.split(",")]
+        df = df[df["id"].isin(question_ids)]
+        df = df.reset_index(drop=True)
     # df = df.head(3)  # For testing purposes
 
     current_iteration = 0

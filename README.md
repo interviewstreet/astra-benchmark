@@ -1,13 +1,17 @@
-# Project Questions Benchmarking
+# ASTRA Benchmark
 
 ## Overview
 
-This project is designed to benchmark various project questions using different models. It automates the process of downloading project files, generating solutions using a model, updating project files with the solutions, running tests in Docker containers, and capturing the test results.
+This project is designed to benchmark various multi-file questions using different models. It automates the process of downloading project files, generating solutions using a model, updating project files with the solutions, running tests in Docker containers, and capturing the test results.
+
+## Evaluation Pipeline
+![Image](assets/evaluation.jpg)
+
 
 ## Requirements
 
-- Python 3.8+
-- Docker
+- Python 3.11+
+- Docker version 4.37.1+
 - OpenAI API key 
 - pip for installing Python packages
 
@@ -15,12 +19,14 @@ This project is designed to benchmark various project questions using different 
 
 1. Clone the repository:
     ```sh
-    git clone https://github.com/interviewstreet/llm-benchmark.git
-    cd llm-benchmark
+    git clone https://github.com/interviewstreet/astra-benchmark.git
+    cd astra-benchmark
     ```
 
 2. Install the required Python packages:
     ```sh
+    python3 -m venv venv
+    source venv/bin/activate
     pip install -r requirements.txt
     ```
 
@@ -64,7 +70,7 @@ This project is designed to benchmark various project questions using different 
     python3 project_questions_harness.py
     ```
 
-3. Follow the prompts to enter the model name, the number of iterations and the response format (json or xml). We would recommend using XML format. 
+3. Follow the prompts to enter the model name, number of iterations, question IDs and the response format (json or xml). We would recommend using XML format. 
 
 4. The script will run the benchmarking process for each question and while the benchmarking is running, the partial results will be stored in `output_csv/<model>/partial_output/project_questions_output_iteration_<k>_<timestamp>.csv` file.
 
