@@ -9,6 +9,7 @@ import docker.errors
 import shutil
 import time
 import logging
+import boto3
 import xml.etree.ElementTree as ET
 from dotenv import load_dotenv
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -21,6 +22,12 @@ logging.basicConfig(
 load_dotenv()
 
 api_key = os.getenv("OPENAI_API_KEY")
+google_api_key = os.getenv("GOOGLE_API_KEY")
+if os.getenv("AWS_REGION") is not None and os.getenv("AWS_PROFILE") is not None:
+    aws_region = os.getenv("AWS_REGION")
+    aws_profile = os.getenv("AWS_PROFILE")
+    session = boto3.Session(region_name=aws_region, profile_name=aws_profile)
+    bedrock_client = session.client("bedrock-runtime")
 
 docker_images = {
     "angularjs": "cypress/browsers:node12.19.0-chrome86-ff82",
@@ -66,6 +73,10 @@ excluded_dirs = [
     "m2",
     "lib",
 ]
+
+gpt_models = ["gpt-4o", "o1-preview", "o1"]
+gemini_models = ["gemini-1.5-pro"]
+bedrock_models = {"claude-3.5-sonnet": "us.anthropic.claude-3-5-sonnet-20241022-v2:0"}
 
 
 def create_output_directories(model):
@@ -180,7 +191,146 @@ def parse_project_files(question_id):
     return final_files
 
 
-def get_model_response(model, sub_type, problem_description, files, retries=0):
+def generate_prompt(sub_type, problem_description, files, model_response_format):
+    prompt = (
+        open("prompts/json_prompt.txt", "r").read()
+        if model_response_format == "json"
+        else open("prompts/xml_prompt.txt", "r").read()
+    )
+    prompt = prompt.format(
+        sub_type=sub_type, problem_description=problem_description, files=files
+    )
+    return prompt
+
+
+def get_bedrock_response(
+    model, sub_type, problem_description, files, model_response_format, retries=0
+):
+    """
+    Get the response for the given problem description and project files from Bedrock Model.
+
+    Args:
+        model (str): The name of the model.
+        sub_type (str): The type of the project.
+        problem_description (str): The description of the problem.
+        files (str): The JSON string containing project files.
+        model_response_format (str): The format of the model response.
+        retries (int): The number of retry attempts in case of failure (default: 0).
+
+    Returns:
+        str: The response from the model.
+    """
+    global bedrock_client
+    if retries > 2:
+        logging.error(f"Failed to get model response after {retries} attempts.")
+        return ""
+    prompt = generate_prompt(
+        sub_type, problem_description, files, model_response_format
+    )
+    # print(f"Prompt: {prompt}")
+    try:
+        response = bedrock_client.converse(
+            modelId=model,
+            messages=[
+                {"role": "user", "content": [{"text": f"{prompt}"}]},
+            ],
+        )
+        if response.get("ResponseMetadata").get("HTTPStatusCode") == 200:
+            return response.get("output").get("message").get("content")[0].get("text")
+        else:
+            logging.error(
+                f"Error in bedrock_response: Model Name: {model}, Status Code: {response.status_code}, Response: {response.text}"
+            )
+            return get_bedrock_response(
+                model,
+                sub_type,
+                problem_description,
+                files,
+                model_response_format,
+                retries + 1,
+            )
+    except Exception as e:
+        logging.error(f"Error in bedrock_response: {e}")
+        return get_bedrock_response(
+            model,
+            sub_type,
+            problem_description,
+            files,
+            model_response_format,
+            retries + 1,
+        )
+
+
+def get_gemini_response(
+    model,
+    sub_type,
+    problem_description,
+    files,
+    model_response_format,
+    retries=0,
+    api_key=None,
+):
+    """
+    Get the response for the given problem description and project files from Gemini Model.
+
+    Args:
+        model (str): The name of the model.
+        sub_type (str): The type of the project.
+        problem_description (str): The description of the problem.
+        files (str): The JSON string containing project files.
+        model_response_format (str): The format of the model response.
+        retries (int): The number of retry attempts in case of failure (default: 0).
+        api_key (str): The API key for the Gemini model.
+
+    Returns:
+        str: The response from the model.
+    """
+    if retries > 2:
+        logging.error(f"Failed to get model response after {retries} attempts.")
+        return ""
+    prompt = generate_prompt(
+        sub_type, problem_description, files, model_response_format
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    headers = {"Content-Type": "application/json"}
+    payload = {"contents": [{"parts": [{"text": prompt}]}]}
+
+    try:
+        response = requests.post(url, headers=headers, data=json.dumps(payload))
+
+        if response.status_code == 200:
+            response = response.json()
+
+            return response["candidates"][0]["content"]["parts"][0]["text"]
+        else:
+            logging.error(
+                f"Error in gemini model_response: Model Name: {model}, Status Code: {response.status_code}, Response: {response.text}"
+            )
+            return get_gemini_response(
+                model,
+                sub_type,
+                problem_description,
+                files,
+                model_response_format,
+                retries + 1,
+                api_key,
+            )
+    except Exception as e:
+        logging.error(f"Failed to get model response: {e}")
+        return get_gemini_response(
+            model,
+            sub_type,
+            problem_description,
+            files,
+            model_response_format,
+            retries + 1,
+            api_key,
+        )
+
+
+def get_gpt_response(
+    model, sub_type, problem_description, files, model_response_format, retries=0
+):
     """
     Get the model response for the given problem description and project files.
 
@@ -189,6 +339,7 @@ def get_model_response(model, sub_type, problem_description, files, retries=0):
         sub_type (str): The type of the project.
         problem_description (str): The description of the problem.
         files (str): The JSON string containing project files.
+        model_response_format (str): The format of the model response.
         retries (int): The number of retry attempts in case of failure (default: 0).
 
     Returns:
@@ -198,7 +349,9 @@ def get_model_response(model, sub_type, problem_description, files, retries=0):
         logging.error(f"Failed to get model response after {retries} attempts.")
         return ""
 
-    prompt = f'Complete the {sub_type} project. Follow these instructions carefully: 1. Provide your complete response within a JSON code block, like this: ```json {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}}```\n\n 2. Include only the required files needed to solve the problem and do not provide any additional instructions or explanations outside the JSON code block.\n\n 3.Verify that the resulting JSON is always parsable.\n\n 4. Format your response as a JSON object with the following structure: \n\r - Keys: Relative file paths (e.g., "<relative_path>/file_name")\n\r - Values: File content as a string.\n\n 5. Ensure that the file content is properly escaped for JSON formatting. However, do not escape the characters required by the code syntax in the file content, such as \'#\', \'$\'.\n\n 6. Always escape line breaks and tabs in file content. \nProblem Statement:{problem_description}\n\nProject Files: {files}'
+    prompt = generate_prompt(
+        sub_type, problem_description, files, model_response_format
+    )
     # print(f"Prompt: {prompt}")
     url = "https://api.openai.com/v1/chat/completions"
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
@@ -215,14 +368,35 @@ def get_model_response(model, sub_type, problem_description, files, retries=0):
             logging.error(
                 f"Error in model_response: Model Name: {model}, Status Code: {response.status_code}, Response: {response.text}"
             )
-            return get_model_response(
-                model, sub_type, problem_description, files, retries + 1
+            return get_gpt_response(
+                model,
+                sub_type,
+                problem_description,
+                files,
+                model_response_format,
+                retries + 1,
             )
     except Exception as e:
         logging.error(f"Error in model_response: {e}, Retrying...")
-        return get_model_response(
-            model, sub_type, problem_description, files, retries + 1
+        return get_gpt_response(
+            model,
+            sub_type,
+            problem_description,
+            files,
+            model_response_format,
+            retries + 1,
         )
+
+
+def handle_json_parse_error(json_text):
+    json_text = (
+        json_text.replace("\$", "$")
+        .replace("\#", "#")
+        .replace("\\n", "\n")
+        .replace("\\t", "\t")
+        .replace("\\r", "\r")
+    )
+    return json_text
 
 
 def json_parser(code_text: str):
@@ -240,12 +414,46 @@ def json_parser(code_text: str):
     # If json blocks are found, return them; otherwise, return an empty json
     if match:
         json_text = match.group(1).strip()
+    else:
+        json_text = code_text.strip()
+
+    try:
+        return json.loads(json_text)
+    except Exception as e:
         try:
-            return json.loads(json_text)
+            json_text = json.loads(handle_json_parse_error(json_text))
+            return json_text
         except Exception as e:
             raise Exception(f"Error in json_parser: {e}")
+
+
+def xml_parser(code_text: str):
+    """
+    Parse XML content from a code block.
+
+    Args:
+        code_text (str): The code text containing XML content.
+
+    Returns:
+        dict: The parsed XML content.
+    """
+    pattern = r"```[a-zA-Z]+(.*?)```"
+    match = re.search(pattern, code_text, re.DOTALL)
+    result = {}
+    if match:
+        xml_text = match.group(1).strip()
     else:
-        return {}
+        xml_text = code_text.strip()
+    try:
+        root = ET.fromstring(xml_text)
+        for file_element in root.findall("file"):
+            # Extract <path> and <content> values
+            path = file_element.find("path").text
+            content = file_element.find("content").text
+            result[path] = content
+        return result
+    except Exception as e:
+        raise Exception(f"Error in xml_parser: {e}")
 
 
 def update_project_files(question_id, solution_files):
@@ -449,7 +657,7 @@ def clean_up(container_name, project_path):
             logging.info(f"Project directory: {project_path} removed successfully")
 
 
-def benchmark_question(row, model, iteration):
+def benchmark_question(row, model, iteration, model_response_format):
     question_id = row["id"]
 
     logging.info(
@@ -469,15 +677,42 @@ def benchmark_question(row, model, iteration):
         logging.info(
             f"Step 3: Generating the solution for question_id: {question_id} from model: {model}"
         )
-        response = get_model_response(
-            model,
-            row["sub_type"],
-            row["problem_statement"],
-            files,
-        )
-        # logging.info(f"Model Response: {response}")
+        response = ""
+        if model in gpt_models:
+            response = get_gpt_response(
+                model,
+                row["sub_type"],
+                row["problem_statement"],
+                files,
+                model_response_format,
+            )
+        elif model in gemini_models:
+            response = get_gemini_response(
+                model,
+                row["sub_type"],
+                row["problem_statement"],
+                files,
+                model_response_format,
+                api_key=google_api_key,
+            )
+        elif model in bedrock_models:
+            model_name = bedrock_models[model]
+            response = get_bedrock_response(
+                model_name,
+                row["sub_type"],
+                row["problem_statement"],
+                files,
+                model_response_format,
+            )
 
-        solution_files = json_parser(response)
+        # logging.info(f"Model Response: {response}")
+        row["model_response"] = response
+
+        solution_files = (
+            json_parser(response)
+            if model_response_format == "json"
+            else xml_parser(response)
+        )
 
         if solution_files:
             logging.info(
@@ -543,6 +778,9 @@ def benchmark_question(row, model, iteration):
 
 def main():
     model = input("Enter the model name (default=gpt-4o): ") or "gpt-4o"
+    question_ids = (
+        input("Enter the question IDs (eg: 123, 382, 281) or 'all': ") or "all"
+    )
     iterations = int(
         input("Enter the number of times to iterate the entire dataset (default=1): ")
         or 1
@@ -550,6 +788,10 @@ def main():
     workers = int(
         input("Enter the number of workers (default=2): ") or 2
     )  # Select the number of workers based on the CPU cores
+    model_response_format = (
+        input("Enter the model response format: json or xml (default=json): ") or "json"
+    )
+
     timestamp = str(int(time.time()))
 
     logging.info(f"Model: {model}, Iterations: {iterations}, Workers: {workers}")
@@ -558,8 +800,13 @@ def main():
     create_output_directories(model)
 
     # Load the questions
-    df = pd.read_csv("project_questions_v4.csv")
+    df = pd.read_csv("project_questions.csv")
     df["model"] = model
+    # Filter the questions based on the input
+    if question_ids != "all":
+        question_ids = [int(qid) for qid in question_ids.split(",")]
+        df = df[df["id"].isin(question_ids)]
+        df = df.reset_index(drop=True)
     # df = df.head(3)  # For testing purposes
 
     current_iteration = 0
@@ -576,7 +823,9 @@ def main():
             result_df = pd.DataFrame()
             with ProcessPoolExecutor(max_workers=workers) as executor:
                 futures = [
-                    executor.submit(benchmark_question, row, model, i)
+                    executor.submit(
+                        benchmark_question, row, model, i, model_response_format
+                    )
                     for _, row in df.iterrows()
                 ]
 
@@ -588,15 +837,15 @@ def main():
                     )
                     # Save the results to a CSV file as they complete
                     result_df.to_csv(
-                        f"output_csv/{model}/partial_output/project_questions_output_iteration_{i}_{timestamp}.csv",
+                        f"output_csv/{model}/partial_output/project_questions_output_iteration_{i}_{model_response_format}_{timestamp}.csv",
                         index=False,
                     )
                     last_processed_qid = result_row["id"]
 
             # Move the final output file to the output folder
             shutil.move(
-                f"output_csv/{model}/partial_output/project_questions_output_iteration_{i}_{timestamp}.csv",
-                f"output_csv/{model}/project_questions_output_iteration_{i}_{timestamp}.csv",
+                f"output_csv/{model}/partial_output/project_questions_output_iteration_{i}_{model_response_format}_{timestamp}.csv",
+                f"output_csv/{model}/project_questions_output_iteration_{i}_{model_response_format}_{timestamp}.csv",
             )
 
     except Exception as e:

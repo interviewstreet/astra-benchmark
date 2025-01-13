@@ -1,0 +1,8 @@
+Complete the {sub_type} project.
+Provide me the response in json format in a json code block: {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}} only for the required files needed to solve the problem.
+Do not provide any additional instructions.
+Provide the relative file path as a key in json object just like how it is provided in the attached files in prompt.
+
+Problem Statement:{problem_description}
+
+Project Files: {files}

@@ -1,0 +1,14 @@
+Complete the {sub_type} project. Follow these instructions carefully:
+1. Provide your complete response within a JSON code block, like this:
+```json {{"<relative_path>/file_name_1": "file_content_1", "<relative_path>/file_name_2": "file_content_2"}}```
+2. Include only the required files needed to solve the problem and do not provide any additional instructions or explanations outside the JSON code block.
+3.Verify that the resulting JSON is always parsable.
+4. Format your response as a JSON object with the following structure:
+    - Keys: Relative file paths (e.g., "<relative_path>/file_name")
+    - Values: File content as a string.
+5. Ensure that the file content is properly escaped for JSON formatting. However, do not escape the characters required by the code syntax in the file content, such as \'#\', \'$\'.
+6. Always escape line breaks and tabs in file content.
+
+Problem Statement:{problem_description}
+
+Project Files: {files}

@@ -1,6 +1,7 @@
 import os
 import logging
 import pandas as pd
+import numpy as np
 
 # Configure logging
 logging.basicConfig(
@@ -52,8 +53,7 @@ def main():
             f"Value of pass_k should be less than or equal to the number of output files in the folder {folder_path}"
         )
         return
-    else:
-        csv_files = csv_files[:pass_k]
+
     dataframes = []
 
     for file in csv_files:
@@ -63,6 +63,53 @@ def main():
 
     logging.info("Concatenating all the dataframes")
     pass_k_results_df = pd.concat(dataframes, ignore_index=True)
+    pass_k_results_df = pass_k_results_df[
+        ~pass_k_results_df["output"].fillna("").str.contains("Error in xml")
+    ]
+    pass_k_results_df = pass_k_results_df[
+        ~pass_k_results_df["output"].fillna("").str.contains("Error in json")
+    ]
+    pass_k_results_df = pass_k_results_df[
+        ~pass_k_results_df["output"].fillna("").str.contains("Failed to download")
+    ]
+
+    result_counts = pass_k_results_df.groupby("id").size()
+
+    if (result_counts < pass_k).any():
+        failed_results = result_counts[result_counts < pass_k]
+        raise ValueError(
+            f"The following questions have less than {pass_k} results, please re-run the pipeline for these questions again: {failed_results}"
+        )
+
+    # select only the first pass_k results for each question
+    pass_k_results_df = pass_k_results_df.groupby("id").head(pass_k)
+
+    # calculate individual scores
+    pass_k_results_df["score"] = (
+        pass_k_results_df["total_testcases_passed"]
+        / pass_k_results_df["total_testcases"]
+    )
+
+    # calculate average score
+    pass_k_results_df["average_testcases_passed"] = pass_k_results_df.groupby("id")[
+        "total_testcases_passed"
+    ].transform("mean")
+
+    # calculate average score
+    pass_k_results_df["average_score"] = pass_k_results_df.groupby("id")[
+        "score"
+    ].transform("mean")
+
+    # calculate standard deviation
+    pass_k_results_df["standard_deviation"] = (
+        pass_k_results_df["score"] - pass_k_results_df["average_score"]
+    ) ** 2
+    pass_k_results_df["standard_deviation"] = (
+        pass_k_results_df.groupby("id")["standard_deviation"].transform("sum") / pass_k
+    )
+    pass_k_results_df["standard_deviation"] = np.sqrt(
+        pass_k_results_df["standard_deviation"]
+    )
 
     logging.info("Calculating the pass k results")
 
@@ -79,7 +126,9 @@ def main():
             testcases=("testcases", "first"),
             testcase_files=("testcase_files", "first"),
             total_testcases=("total_testcases", "first"),
-            avg_testcases_passed=("total_testcases_passed", "mean"),
+            avg_testcases_passed=("average_testcases_passed", "first"),
+            avg_score=("average_score", "first"),
+            avg_std_deviation=("standard_deviation", "mean"),
             pass_k=("fully_solved", lambda x: calc_pass_k(x, pass_k)),
             pass_1_k=("fully_solved", lambda x: calc_pass_1(x, pass_k)),
         )
