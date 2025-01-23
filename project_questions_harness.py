@@ -789,7 +789,7 @@ def main():
         input("Enter the number of workers (default=2): ") or 2
     )  # Select the number of workers based on the CPU cores
     model_response_format = (
-        input("Enter the model response format: json or xml (default=json): ") or "json"
+        input("Enter the model response format: json or xml (default=xml): ") or "xml"
     )
 
     timestamp = str(int(time.time()))
