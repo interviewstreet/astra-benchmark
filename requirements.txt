@@ -14,4 +14,4 @@ requests==2.32.3
 s3transfer==0.10.3
 six==1.16.0
 tzdata==2024.2
-urllib3==1.26.0
+urllib3==1.26.19
